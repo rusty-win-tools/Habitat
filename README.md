@@ -6,7 +6,7 @@ An animated isometric port built from your PC’s activity. Open an app and a cr
 
 ## Windows downloads
 
-Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+Choose the download that matches **Settings > System > About > System type**. No GitHub account is required.
 
 | Your PC | Installer | Portable |
 | --- | --- | --- |
@@ -17,7 +17,9 @@ Sign in to GitHub with access to this repository. Check **Settings > System > Ab
 - **Portable:** Extract the ZIP to a folder and run `Habitat.exe`. No setup is required.
 
 The [latest release](https://github.com/rusty-win-tools/Habitat/releases/latest) includes standalone executables and checksums.
-To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
+To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
+`Get-FileHash .\Habitat-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
+Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
 
 The city opens in a regular window. The first sample finds the buildings; rates need another reading. A dash means a reading is warming up or unavailable.
 
@@ -60,6 +62,16 @@ This mode needs Windows Explorer’s undocumented desktop layers and another Ope
 - Minimized, cloaked or off-monitor windows stop drawing. The wallpaper checks a grid of points for desktop visibility and sleeps when covered; small exposed areas can be missed. Sampling suspends if neither view is active. Pause and sky settings apply to both views.
 - Windows supplies window/process metadata, CPU times, working sets, interface octets, the `PhysicalDisk(_Total)` performance counter and power status. Tool windows, background-only apps and hidden windows are generally excluded. Matching same-name processes in the current session are grouped, so unrelated executables with identical names can merge and shared memory can be counted more than once. Protected processes may give partial readings. Very short-lived apps can fall between samples. Virtual adapters can double-count traffic; loopback and tunnel interfaces are excluded.
 - No telemetry, network requests or activity logs. Habitat does not read document contents, packet payloads or command lines. The shared shell keeps a single-instance lock and appearance preferences under `%LOCALAPPDATA%\Habitat`. Sky, power mode, pins and camera are session-only.
+
+## Worksets and offline guide
+
+Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
+saved worksets and the built-in guide. Press Enter to open the first matching page.
+Choose **Build**, add pages in the order you use them, rearrange the steps and
+save a named workset. Reopen it under **Saved** and choose a step to go there.
+Press **Ctrl+Alt+J** again to pick up at the next step. A step changes the view;
+it never automatically runs a command. Up to 24 worksets are stored locally in
+`worksets.txt` alongside appearance settings.
 
 ## Build and test
 

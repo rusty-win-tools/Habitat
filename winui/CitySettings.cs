@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     };
     private readonly CheckBox settingsPaused = new() { Content = "Pause motion and sampling", IsEnabled = false };
     private readonly CheckBox settingsEco = new() { Content = "Always use low power" };
-    private readonly TextBlock settingsPower = Note(""), wallpaperState = Note(""), wallpaperDetail = Note("");
+    private readonly TextBlock settingsPower = Hint(""), wallpaperState = Heading(""), wallpaperDetail = Note("");
     private readonly Button wallpaperToggle = new() { Content = "Start wallpaper…", IsEnabled = false };
     private readonly Button minimizeCity = new() { Content = "Minimize Habitat", Visibility = Visibility.Collapsed };
     private readonly ProgressRing connecting = new() { Width = 21, Height = 21, Visibility = Visibility.Collapsed };
@@ -102,13 +102,14 @@ public sealed partial class MainWindow
             if (FullScreen) AppWindow.SetPresenter(AppWindowPresenterKind.Default);
             if (AppWindow.Presenter is OverlappedPresenter window) window.Minimize();
         };
+        wallpaperState.TextWrapping = TextWrapping.Wrap;
         var primary = Card(new StackPanel
         {
-            Spacing = 11, Children =
+            Spacing = 10, Children =
             {
-                Heading("Primary display"), wallpaperState, wallpaperDetail,
-                Bar(wallpaperToggle, minimizeCity, connecting),
-                ActionButton("Choose a district on the island", () => { GoTo(0); return Task.CompletedTask; })
+                Caption("Primary display"), wallpaperState, wallpaperDetail,
+                RustyUi.Toolbar(wallpaperToggle, minimizeCity, connecting,
+                    ActionButton("Choose a district on the island", () => { GoTo(0); return Task.CompletedTask; }))
             }
         });
         var pointerHelp = Card(new StackPanel
@@ -117,8 +118,7 @@ public sealed partial class MainWindow
             {
                 Heading("Behind your icons"),
                 Note("Hover a tower to see its app and activity. Click to pin; click again or on the water to clear. Desktop icons and selection still work normally."),
-                Note("Habitat checks the pointer and primary mouse button only over the desktop. An icon click can also pin a tower. No pointer history is saved."),
-                Note("Return from the taskbar to detach. Stop or close Habitat to remove the view. No startup entry or Windows wallpaper setting is changed.")
+                Hint("Habitat checks the pointer and primary mouse button only over the desktop. An icon click can also pin a tower. No pointer history is saved.")
             }
         });
         var compatibility = Card(new StackPanel
@@ -126,11 +126,20 @@ public sealed partial class MainWindow
             Spacing = 8, Children =
             {
                 Heading("Power and compatibility"),
-                Note("Requires a compatible Windows Explorer layer. Reconnect here after Explorer or the display layout changes."),
-                Note("The desktop view sleeps when covered and slows on battery. Lighting, pause and low power apply to both views.")
+                Note("The desktop view sleeps when covered and slows on battery. Lighting, pause and low power apply to both views."),
+                Hint("Requires a compatible Windows Explorer layer. Reconnect here after Explorer or the display layout changes."),
+                ActionButton("Motion and power", () => { GoTo(4); return Task.CompletedTask; })
             }
         });
-        return new ScrollViewer { Content = new StackPanel { Spacing = 12, Children = { primary, pointerHelp, compatibility } } };
+        return new ScrollViewer { Content = new StackPanel
+        {
+            Spacing = 12, Children =
+            {
+                primary,
+                Hint("Return from the taskbar to detach. Stop or close Habitat to remove the view. No startup entry or Windows wallpaper setting is changed."),
+                RustyUi.Pair(pointerHelp, compatibility, 680)
+            }
+        } };
     }
 
     private void UpdateWallpaper(Snapshot city)
@@ -162,34 +171,64 @@ public sealed partial class MainWindow
         };
         settingsEco.Click += async (_, _) => await GuardAsync(() => Change("power", settingsEco.IsChecked == true));
         settingsPaused.Click += async (_, _) => await GuardAsync(StartOrPause);
+        settingsSky.HorizontalAlignment = HorizontalAlignment.Stretch;
         var light = Card(new StackPanel
         {
-            Spacing = 8, Children =
+            Spacing = 10, Children =
             {
                 settingsSky,
-                Note("Battery follows remaining charge: high is daylight, low is night. Without a reading the sky stays at sunset.")
+                Note("Battery follows remaining charge: high is daylight, low is night. Without a reading the sky stays at sunset."),
+                Hint("Lighting changes apply to the island and the desktop view.")
             }
         });
         var motion = Card(new StackPanel
         {
             Spacing = 7, Children =
             {
-                Heading("Motion and power"), settingsPaused, settingsEco, settingsPower,
-                Note("Low power is automatic on battery and in Windows energy saver. The window stops rendering when minimized.")
+                Heading("Motion and power"), settingsPaused, settingsEco, RustyUi.Inset(settingsPower),
+                Hint("Low power is automatic on battery and in Windows energy saver. The window stops rendering when minimized.")
             }
         });
+        static Grid Shortcut(string key, string action)
+        {
+            var text = Note(action);
+            text.VerticalAlignment = VerticalAlignment.Center;
+            return RustyUi.Cells((RustyUi.Badge(key), 1), (text, 1.75));
+        }
+        var navigation = new StackPanel
+        {
+            Spacing = 7, Children =
+            {
+                Shortcut("Wheel / + / −", "Zoom at the pointer or center"),
+                Shortcut("Drag", "Pan the island"),
+                Shortcut("Home", "Fit the island"),
+                Shortcut("← / →", "Visit towers"),
+                Shortcut("Ctrl+F", "Find a building"),
+                Shortcut("PgUp / PgDn", "Switch districts")
+            }
+        };
+        var view = new StackPanel
+        {
+            Spacing = 7, Children =
+            {
+                Shortcut("Space", "Pause or resume"),
+                Shortcut("E", "Toggle low power"),
+                Shortcut("H", "Hide or show controls"),
+                Shortcut("F11", "Enter or leave full screen"),
+                Shortcut("Esc", "Return to the island, leave full screen or clear a pin"),
+                Shortcut("Right-click", "Open view options")
+            }
+        };
         var keys = Card(new StackPanel
         {
-            Spacing = 8, Children =
+            Spacing = 10, Children =
             {
                 Heading("Island controls"),
-                Note("Wheel or + / −   ·   Zoom around the pointer or center\nDrag or Home   ·   Pan or fit the island"),
-                Note("← / →   ·   Visit towers     Ctrl+F   ·   Find an app\nPage Up / Page Down   ·   Switch districts when there are more than 20 apps"),
-                Note("Space   ·   Pause or resume     E   ·   Toggle low power\nH   ·   Hide controls     F11   ·   Full screen     Esc   ·   Back to city, exit full screen or clear a pin"),
-                Note("Right-click the island for view options.")
+                RustyUi.Pair(navigation, view, 690),
+                Hint("Each district has room for 20 apps. Use Page Up and Page Down when the city spans multiple districts.")
             }
         });
-        return new ScrollViewer { Content = new StackPanel { Spacing = 12, Children = { light, motion, keys } } };
+        return new ScrollViewer { Content = new StackPanel { Spacing = 12, Children = { RustyUi.Pair(light, motion, 670, .85), keys } } };
     }
 
     private void UpdateSettings(Snapshot city)

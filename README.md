@@ -66,7 +66,14 @@ This mode needs Windows Explorer’s undocumented desktop layers and another Ope
 - A background sampler publishes only the latest snapshot, roughly once per second or once every three seconds on low power. Normal animation targets up to 30 fps in the focused window, 12 when unfocused and 15 on the desktop. On battery, Windows energy saver or forced low power, targets drop to 8 and 5 fps respectively.
 - Minimized, cloaked or off-monitor windows stop drawing. The wallpaper checks a grid of points for desktop visibility and sleeps when covered; small exposed areas can be missed. Sampling suspends if neither view is active. Pause and sky settings apply to both views.
 - Windows supplies window/process metadata, CPU times, working sets, interface octets, the `PhysicalDisk(_Total)` performance counter and power status. Tool windows, background-only apps and hidden windows are generally excluded. Matching same-name processes in the current session are grouped, so unrelated executables with identical names can merge and shared memory can be counted more than once. Protected processes may give partial readings. Very short-lived apps can fall between samples. Virtual adapters can double-count traffic; loopback and tunnel interfaces are excluded.
-- No telemetry, network requests or activity logs. Habitat does not read document contents, packet payloads or command lines. The shared shell keeps a single-instance lock and appearance preferences under `%LOCALAPPDATA%\Rusty\Habitat.WinUI`. Sky, power mode, pins and camera are session-only.
+- No telemetry or activity logs. Only optional app updates make network requests. Habitat does not read document contents, packet payloads or command lines. The shared shell keeps a single-instance lock and appearance preferences under `%LOCALAPPDATA%\Rusty\Habitat.WinUI`. Sky, power mode, pins and camera are session-only.
+
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
 
 ## Worksets and offline guide
 

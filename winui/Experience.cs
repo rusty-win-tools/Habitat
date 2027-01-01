@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Windows.System;
 
 namespace RustyPreview;
@@ -18,29 +19,34 @@ public sealed partial class MainWindow
         bool Sampled, bool Failed, int Districts, Resident[] Residents, double? Cpu, int? Battery,
         bool Unplugged, bool Saver, long? Received, long? Sent, long? Disk, Scene? Frame,
         string Wallpaper, int? WallpaperDistrict, string? WallpaperError, string? SamplerError);
-    private sealed record Residence(Button Button, TextBlock Site, TextBlock Details, TextBlock Usage);
+    private sealed record Residence(Button Button, TextBlock Site, TextBlock Details, TextBlock Windows,
+        TextBlock Processes, TextBlock Cpu, TextBlock Memory);
 
     private readonly JsonSerializerOptions jsonOptions = new() { PropertyNameCaseInsensitive = true };
     private readonly DispatcherTimer clock = new();
     private readonly List<(Button Action, Button Stop, TextBlock Status)> commands = [];
     private readonly Dictionary<string, Residence> rows = new(StringComparer.OrdinalIgnoreCase);
-    private readonly StackPanel directory = new() { Spacing = 5 };
+    private readonly StackPanel directory = new() { Spacing = 2 };
+    private readonly Border directoryHeader = new() { Style = StyleFor("Inset"), Padding = new(13, 6, 13, 6), Visibility = Visibility.Collapsed };
+    private readonly ContentControl directoryEmpty = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
+    private bool wideDirectory;
     private readonly TextBox find = new() { PlaceholderText = "Find an app or executable" };
     private readonly ComboBox sort = new() { ItemsSource = new[] { "Site", "Name", "Memory", "CPU" }, SelectedIndex = 1, Width = 132 };
     private readonly ComboBox sky = new() { ItemsSource = new[] { "Battery sky", "Day", "Sunset", "Night" }, SelectedIndex = 0, Width = 137 };
     private readonly ToggleButton eco = new() { Content = "Low power" };
-    private readonly TextBlock directoryStatus = Caption(""), status = Caption("Drawing the island…");
-    private readonly TextBlock power = Caption("");
+    private readonly TextBlock directoryStatus = Hint(""), status = Hint("Drawing the island…");
+    private readonly TextBlock power = Hint("");
     private readonly TextBlock[] readings = Enumerable.Range(0, 6).Select(_ => Heading("—")).ToArray();
     private Snapshot? latest;
     private int section = -1, viewId;
     private bool drawing, pending, framePending, changing, applying, finished, background;
 
-    private static StackPanel Bar(params UIElement[] controls)
+    private static TextBlock Hint(string text)
     {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        foreach (var control in controls) bar.Children.Add(control);
-        return bar;
+        var hint = Caption(text);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        return hint;
     }
 
     private static Grid Vertical(FrameworkElement top, FrameworkElement body, FrameworkElement bottom)
@@ -58,6 +64,8 @@ public sealed partial class MainWindow
     }
 
     private static TextBlock Note(string message) => new() { Text = message, TextWrapping = TextWrapping.Wrap };
+
+    private static Border ToolbarLabel(TextBlock value) => new() { MinHeight = 34, Child = value };
 
     private void BuildPages()
     {
@@ -98,7 +106,7 @@ public sealed partial class MainWindow
             if (index == 1) UpdateDirectory();
             RefreshCity();
             return Task.CompletedTask;
-        }, Bar(label, action, stop));
+        }, RustyUi.Toolbar(ToolbarLabel(label), action, stop));
     }
 
     private Task StartOrPause() => Change(latest is not { Active: true } ? "start" : latest.Paused ? "resume" : "pause");
@@ -211,13 +219,7 @@ public sealed partial class MainWindow
         finally { applying = false; }
         if (pinned != null && !next.Residents.Any(a => a.Exe == pinned)) pinned = null;
         if (next.Frame is { } frame) Present(frame);
-        status.Text = next switch
-        {
-            { Active: false } => "Start city to turn your open apps into towers. The island is local and nothing is recorded.",
-            { Failed: true } => "Windows couldn't refresh the app list. Showing the last available buildings.",
-            { Sampled: false, Paused: false } => "Locating windowed apps… Rates need a second reading.",
-            _ => $"{next.Residents.Length} apps   ·   CPU {Percent(next.Cpu)}   ·   ↓ {Rate(next.Received)}   ↑ {Rate(next.Sent)}   ·   Disk {Rate(next.Disk)}"
-        };
+        if (section == 0 || stopped) UpdateIslandReadings(next);
         if (section == 1) UpdateDirectory();
         if (section == 2 || stopped) UpdateKey(next);
     }
@@ -252,36 +254,89 @@ public sealed partial class MainWindow
                 e.Handled = true;
             }
         };
-        var top = new Grid { ColumnSpacing = 8 };
-        top.ColumnDefinitions.Add(new());
-        top.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Grid.SetColumn(sort, 1);
-        top.Children.Add(find);
-        top.Children.Add(sort);
-        return Vertical(top, new ScrollViewer { Content = directory }, directoryStatus);
+        var filters = RustyUi.Cells((find, 1), (sort, 1));
+        filters.ColumnDefinitions[1].Width = GridLength.Auto;
+        directoryHeader.Child = BuildingHeader();
+        var top = new StackPanel { Spacing = 10, Children = { filters, directoryHeader } };
+        var body = new StackPanel { Children = { directoryEmpty, directory } };
+        var page = Vertical(top, new ScrollViewer { Content = body }, directoryStatus);
+        page.SizeChanged += (_, e) =>
+        {
+            bool wide = e.NewSize.Width >= 744;
+            if (e.NewSize.Width <= 0 || wide == wideDirectory) return;
+            wideDirectory = wide;
+            directoryHeader.Child = BuildingHeader();
+            UpdateDirectory(rebuild: true);
+        };
+        return page;
+    }
+
+    private Grid BuildingHeader() => BuildingColumns(Caption("Executable"), RustyUi.Cell("Site", true, true),
+        RustyUi.Cell("Windows", true, true), RustyUi.Cell("Processes", true, true),
+        RustyUi.Cell("CPU", true, true), RustyUi.Cell("Memory", true, true), new Border());
+
+    private Grid BuildingColumns(FrameworkElement title, TextBlock site, TextBlock windows, TextBlock processes,
+        TextBlock cpu, TextBlock memory, FrameworkElement indicator)
+    {
+        var line = wideDirectory
+            ? RustyUi.Cells((title, 3.4), (site, 1.15), (windows, 1), (processes, 1.1), (cpu, .95), (memory, 1.35), (indicator, 1))
+            : RustyUi.Cells((title, 3.5), (cpu, 1), (memory, 1.4), (indicator, 1));
+        line.ColumnDefinitions[^1].Width = new GridLength(14);
+        return line;
     }
 
     private Residence NewResidence(Resident app)
     {
         string exe = app.Exe;
-        var site = Caption("");
-        site.VerticalAlignment = VerticalAlignment.Center;
-        var details = Caption("");
-        var usage = Label("");
-        var title = new StackPanel { Spacing = 4, Children = { Label(exe), details } };
+        var site = RustyUi.Cell("", true, true);
+        var details = RustyUi.Cell("", muted: true);
+        var windows = RustyUi.Cell("", true);
+        var processes = RustyUi.Cell("", true);
+        var cpu = RustyUi.Cell("", true);
+        var memory = RustyUi.Cell("", true);
+        var title = new StackPanel { Spacing = 3, Children = { Label(exe), details } };
         var button = new Button
         {
-            Content = Row(site, title, Bar(usage, new FontIcon { Glyph = "\uE76C", FontSize = 13 })),
+            Content = BuildingColumns(title, site, windows, processes, cpu, memory, new FontIcon { Glyph = "\uE76C", FontSize = 12 }),
+            Style = StyleFor("SubtleButtonStyle"),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new(14, 10, 14, 10), Tag = exe
+            Padding = new(12, 8, 12, 8), Tag = exe
         };
         button.Click += (_, _) => Locate(exe);
-        return new(button, site, details, usage);
+        return new(button, site, details, windows, processes, cpu, memory);
     }
 
-    private void UpdateDirectory()
+    private void ShowDirectoryState(Snapshot city, int visible)
     {
-        if (section != 1 || latest == null) return;
+        directoryHeader.Visibility = directoryStatus.Visibility = ShowIf(visible != 0);
+        directoryEmpty.Visibility = ShowIf(visible == 0);
+        if (visible != 0)
+        {
+            directoryStatus.Text = city.Failed ? "Windows couldn't refresh the app list. Showing the last available buildings."
+                : $"{visible} of {city.Residents.Length} buildings   ·   Select a row to pin its tower.";
+            return;
+        }
+        var (title, message) = city switch
+        {
+            { Active: false } => ("City is off", "Choose Start city to build towers from your windowed apps. Stop removes the list and readings."),
+            { Failed: true } => ("App list unavailable", "Windows couldn't refresh the list. Habitat will try again when sampling resumes."),
+            { Sampled: false, Paused: true } => ("Sampling paused", "Resume the city to locate windowed apps."),
+            { Sampled: false } => ("Locating apps…", "The first sample will populate the building directory."),
+            { Residents.Length: 0 } => ("No windowed apps", "Open an app window and check again after the next sample."),
+            _ => ("No matching buildings", "Clear the search or try another executable name.")
+        };
+        if (directoryEmpty.Tag as string == title) return;
+        directoryEmpty.Tag = title;
+        directoryEmpty.Content = RustyUi.Empty("\uE8FD", title, message);
+    }
+
+    private void UpdateDirectory(bool rebuild = false)
+    {
+        if (section != 1 || latest == null)
+        {
+            if (rebuild) { rows.Clear(); directory.Children.Clear(); }
+            return;
+        }
         var terms = find.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var apps = latest.Residents.Where(a => terms.All(t => a.Exe.Contains(t, StringComparison.OrdinalIgnoreCase)));
         var visible = (sort.SelectedIndex switch
@@ -291,30 +346,43 @@ public sealed partial class MainWindow
             3 => apps.OrderByDescending(a => a.Cpu),
             _ => apps.OrderBy(a => a.Lot),
         }).ToArray();
-        directoryStatus.Text = !latest.Active ? "Start city to locate your windowed apps."
-            : latest.Failed ? "Windows couldn't refresh the app list. Showing the last available buildings."
-            : !latest.Sampled ? "Waiting for an app list…" : visible.Length == 0 ? "No matching windowed apps."
-            : $"{visible.Length} of {latest.Residents.Length} buildings   ·   Select a row to pin its tower.";
+        ShowDirectoryState(latest, visible.Length);
         var names = visible.Select(a => a.Exe).ToArray();
-        bool reorder = !directory.Children.OfType<Button>().Select(b => b.Tag as string).SequenceEqual(names);
+        bool reorder = rebuild || !directory.Children.OfType<Button>().Select(b => b.Tag as string).SequenceEqual(names);
+        var focused = reorder && FocusManager.GetFocusedElement(Root.XamlRoot) is Button { Tag: string exe } && rows.ContainsKey(exe)
+            ? exe : null;
         if (reorder) directory.Children.Clear();
+        if (rebuild) rows.Clear();
         foreach (string unused in rows.Keys.Except(names, StringComparer.OrdinalIgnoreCase).ToArray()) rows.Remove(unused);
         foreach (var app in visible)
         {
             if (!rows.TryGetValue(app.Exe, out var row)) rows.Add(app.Exe, row = NewResidence(app));
-            row.Site.Text = $"D{app.District + 1}  ·  {app.Lot + 1:00}" + (app.Exe == pinned ? "  •  Pinned" : "");
-            row.Details.Text = Details(app) + (app.Progress < 1 ? $"  ·  Building {app.Progress:P0}" : "");
-            row.Usage.Text = Usage(app);
-            AutomationProperties.SetName(row.Button, $"Locate {app.Exe}, district {app.District + 1}, {Details(app)}, {Usage(app)}");
+            row.Site.Text = $"D{app.District + 1} · {app.Lot + 1:00}";
+            row.Windows.Text = app.Windows.ToString("N0");
+            row.Processes.Text = app.Processes.ToString("N0");
+            row.Cpu.Text = Percent(app.Cpu);
+            row.Memory.Text = Bytes(app.Memory);
+            var states = new List<string>();
+            if (app.Exe == pinned) states.Add("Pinned");
+            if (app.Progress < 1) states.Add($"Building {app.Progress:P0}");
+            if (!wideDirectory) states.Add($"{row.Site.Text}  ·  {Details(app)}");
+            else if (app.Partial) states.Add("Partial reading");
+            row.Details.Text = string.Join("  ·  ", states);
+            row.Details.Visibility = ShowIf(states.Count > 0);
+            string description = $"{app.Exe}, district {app.District + 1}, site {app.Lot + 1}, {Details(app)}, {Usage(app)}";
+            if (!description.Equals(ToolTipService.GetToolTip(row.Button)))
+            {
+                AutomationProperties.SetName(row.Button, "Locate " + description);
+                ToolTipService.SetToolTip(row.Button, description);
+            }
             if (reorder) directory.Children.Add(row.Button);
         }
+        if (focused != null && rows.TryGetValue(focused, out var current)) current.Button.Focus(FocusState.Keyboard);
     }
 
     private ScrollViewer BuildKey()
     {
-        var grid = new Grid { RowSpacing = 10, ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new());
-        grid.ColumnDefinitions.Add(new());
+        var tiles = new List<FrameworkElement>();
         string[] titles = ["Towers", "Lit windows", "Road traffic", "Cargo ships", "Freight train", "Sky"];
         string[] descriptions =
         [
@@ -327,25 +395,32 @@ public sealed partial class MainWindow
         ];
         for (int i = 0; i < readings.Length; i++)
         {
-            if (i % 2 == 0) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            var tile = Card(new StackPanel { Spacing = 5, Children = { Caption(titles[i]), readings[i], Note(descriptions[i]) } });
-            Grid.SetRow(tile, i / 2);
-            Grid.SetColumn(tile, i % 2);
-            grid.Children.Add(tile);
+            readings[i].TextWrapping = TextWrapping.Wrap;
+            tiles.Add(Card(new StackPanel { Spacing = 6, Children = { Caption(titles[i]), readings[i], Note(descriptions[i]) } }));
         }
         var help = Card(new StackPanel
         {
             Spacing = 8, Children =
             {
                 Heading("Exploring the harbor"),
-                Note("Drag to pan, wheel to zoom, Home to fit. Hover or click a tower to inspect it. Use Ctrl+F to find a building. " +
-                     "On the island, use ← and → to visit towers, Page Up and Page Down for districts, or Esc to clear a pin."),
-                power,
-                Note("A dash means unavailable or warming up. Pause freezes the current readings. Stop discards the list. " +
-                     "No packet contents, file contents or command lines are collected.")
+                Note("Drag to pan, wheel to zoom, Home to fit. Hover or pin a tower to inspect it. Use Ctrl+F to find a building."),
+                Hint("Use ← and → to visit towers, Page Up and Page Down for districts, or Esc to clear a pin."),
+                ActionButton("Find a building", () => { FindBuilding(); return Task.CompletedTask; })
             }
         });
-        return new ScrollViewer { Content = new StackPanel { Spacing = 12, Children = { grid, help } } };
+        var sampling = Card(new StackPanel
+        {
+            Spacing = 8, Children =
+            {
+                Heading("Sampling"), power,
+                Note("A dash means unavailable or warming up. Pause freezes readings. Stop discards the list."),
+                Hint("No packet contents, file contents or command lines are collected.")
+            }
+        });
+        return new ScrollViewer { Content = new StackPanel
+        {
+            Spacing = 12, Children = { RustyUi.Tiles(tiles, 248, 3), RustyUi.Pair(help, sampling, 660) }
+        } };
     }
 
     private void UpdateKey(Snapshot s)

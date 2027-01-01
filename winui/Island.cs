@@ -16,7 +16,7 @@ namespace RustyPreview;
 
 public sealed partial class MainWindow
 {
-    private readonly Grid port = new() { Background = new SolidColorBrush(Colors.MidnightBlue), CornerRadius = new(10) };
+    private readonly Grid port = new() { Background = new SolidColorBrush(Colors.Transparent), CornerRadius = new(10) };
     private Grid? islandLayout;
     private bool controlsHidden;
     private readonly ContentControl island = new()
@@ -30,13 +30,16 @@ public sealed partial class MainWindow
     private readonly Polygon outline = new() { StrokeThickness = 2 };
     private readonly Border tip = new()
     {
-        Width = 238, Padding = new(12, 8, 12, 8), CornerRadius = new(8), BorderThickness = new(1),
-        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(240, 14, 27, 50))
+        Style = StyleFor("Card"), Width = 268, Padding = new(12, 8, 12, 8)
     };
-    private readonly TextBlock tipName = Label(""), tipUsage = Caption(""), tipCount = Caption("");
+    private readonly TextBlock tipName = Heading(""), tipCount = Caption(""),
+        tipCpu = RustyUi.Cell("", true), tipMemory = RustyUi.Cell("", true);
+    private readonly Border signals = new() { Style = StyleFor("Inset"), Padding = new(12, 7, 12, 7), Visibility = Visibility.Collapsed };
+    private readonly TextBlock appCount = RustyUi.Cell("", true), totalCpu = RustyUi.Cell("", true),
+        received = RustyUi.Cell("", true), sent = RustyUi.Cell("", true), disk = RustyUi.Cell("", true);
     private readonly Button previous = IconButton("\uE76B", "Previous district (Page Up)"),
         following = IconButton("\uE76C", "Next district (Page Down)");
-    private readonly TextBlock districtTitle = Label("District 1 / 1"), magnification = Caption("100%");
+    private readonly TextBlock districtTitle = Label("District 1 / 1"), magnification = RustyUi.Cell("100%", true, true);
     private Scene? shown;
     private string? pinned;
     private int district;
@@ -48,8 +51,8 @@ public sealed partial class MainWindow
 
     private Grid BuildIsland()
     {
-        var minus = IconButton("\uE71F", "Zoom out");
-        var plus = IconButton("\uE8A3", "Zoom in");
+        var minus = IconButton("\uE71F", "Zoom out (−)");
+        var plus = IconButton("\uE8A3", "Zoom in (+)");
         var fit = IconButton("\uE9A6", "Fit island (Home)");
         var search = IconButton("\uE721", "Find a building (Ctrl+F)");
         var options = IconButton("\uE713", "Settings");
@@ -65,15 +68,23 @@ public sealed partial class MainWindow
         options.Click += (_, _) => GoTo(4);
         wallpaper.Click += (_, _) => GoTo(3);
         full.Click += async (_, _) => await GuardAsync(ToggleFullScreen);
-        magnification.VerticalAlignment = VerticalAlignment.Center;
-        var toolbar = new ScrollViewer
+        magnification.Width = 40;
+        magnification.TextAlignment = TextAlignment.Center;
+        ToolTipService.SetToolTip(eco, "Always use low power (E). Automatic on battery or in energy saver.");
+        var toolbar = RustyUi.Toolbar(
+            RustyUi.Toolbar(previous, ToolbarLabel(districtTitle), following, search),
+            RustyUi.Toolbar(minus, ToolbarLabel(magnification), plus, fit),
+            sky, eco, RustyUi.Toolbar(wallpaper, options, full));
+        signals.Child = RustyUi.Cells((Reading("Apps", appCount), .65), (Reading("CPU", totalCpu), .85),
+            (Reading("Received", received), 1.2), (Reading("Sent", sent), 1.2), (Reading("Disk activity", disk), 1.2));
+        tip.Child = new StackPanel
         {
-            Content = Bar(previous, districtTitle, following, search, minus, magnification, plus, fit, sky, eco, wallpaper, options, full),
-            HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            Spacing = 4, Children =
+            {
+                tipName, tipCount, RustyUi.Cells((Reading("CPU", tipCpu), 1), (Reading("Memory", tipMemory), 1.4))
+            }
         };
-        tipName.Foreground = tipUsage.Foreground = tipCount.Foreground = new SolidColorBrush(Colors.White);
-        tip.Child = new StackPanel { Spacing = 3, Children = { tipName, tipUsage, tipCount } };
+        tip.SizeChanged += (_, _) => Inspect();
         overlay.Children.Add(outline);
         overlay.Children.Add(tip);
         port.Children.Add(harbor);
@@ -81,6 +92,7 @@ public sealed partial class MainWindow
         port.SizeChanged += (_, e) =>
         {
             port.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+            tip.Width = Math.Clamp(e.NewSize.Width - 16, 1, 268);
             if (section == 0) RefreshCity();
         };
         port.PointerPressed += PressIsland;
@@ -99,7 +111,32 @@ public sealed partial class MainWindow
         island.Content = port;
         port.ContextFlyout = IslandMenu();
         AutomationProperties.SetName(island, "Activity island. Drag to pan, scroll to zoom, click a tower to pin it. Use arrow keys to visit towers.");
-        return islandLayout = Vertical(toolbar, island, status);
+        return islandLayout = Vertical(toolbar, island, new Grid { Children = { status, signals } });
+    }
+
+    private static StackPanel Reading(string label, TextBlock value) => new()
+    {
+        Spacing = 1, Children = { RustyUi.Cell(label, true, true), value }
+    };
+
+    private void UpdateIslandReadings(Snapshot city)
+    {
+        var message = city switch
+        {
+            { Active: false } => "Choose Start city to turn your open apps into towers. Sampling stays on this PC and nothing is recorded.",
+            { Failed: true } => "Windows couldn't refresh the app list. Showing the last available buildings.",
+            { Sampled: false, Paused: true } => "Resume the city to collect the first readings.",
+            { Sampled: false } => "Locating windowed apps… Rates need a second reading.",
+            _ => ""
+        };
+        status.Text = message;
+        status.Visibility = ShowIf(message.Length != 0);
+        signals.Visibility = ShowIf(message.Length == 0);
+        appCount.Text = city.Sampled ? city.Residents.Length.ToString("N0") : "—";
+        totalCpu.Text = Percent(city.Cpu);
+        received.Text = Rate(city.Received);
+        sent.Text = Rate(city.Sent);
+        disk.Text = Rate(city.Disk);
     }
 
     private Point Center => new(port.ActualWidth / 2, port.ActualHeight / 2);
@@ -145,7 +182,8 @@ public sealed partial class MainWindow
         previous.IsEnabled = following.IsEnabled = false;
         districtTitle.Text = "District 1 / 1";
         magnification.Text = "100%";
-        tipName.Text = tipUsage.Text = tipCount.Text = "";
+        tipName.Text = tipCpu.Text = tipMemory.Text = tipCount.Text = "";
+        AutomationProperties.SetHelpText(island, "");
         overlay.Visibility = Visibility.Collapsed;
     }
 
@@ -325,6 +363,7 @@ public sealed partial class MainWindow
         var app = (hover is { } p ? Pick(p) : null) ?? latest?.Residents.FirstOrDefault(a => a.Exe == pinned);
         if (app == null || shown == null || shown.Hits.FirstOrDefault(h => h.Lot == app.Lot) is not { } target)
         {
+            if (overlay.Visibility == Visibility.Visible) AutomationProperties.SetHelpText(island, "");
             overlay.Visibility = Visibility.Collapsed;
             return;
         }
@@ -337,11 +376,15 @@ public sealed partial class MainWindow
         tip.BorderBrush = outline.Stroke = Tint(255);
         outline.Fill = Tint(54);
         tipName.Text = (app.Exe == pinned ? "Pinned · " : "") + app.Name;
-        tipUsage.Text = Usage(app);
+        tipCpu.Text = Percent(app.Cpu);
+        tipMemory.Text = Bytes(app.Memory);
         tipCount.Text = app.Progress < 1 ? $"Building · {app.Progress:P0}" : Details(app);
+        AutomationProperties.SetHelpText(island, $"{tipName.Text}, {Details(app)}, {tipCpu.Text} CPU, {tipMemory.Text}");
         var anchor = Project(target.Beacon ?? target.Hull[0]);
+        double height = tip.ActualHeight > 0 ? tip.ActualHeight : 106;
         Canvas.SetLeft(tip, Math.Clamp(anchor.X - tip.Width / 2, 6, Math.Max(6, port.ActualWidth - tip.Width - 6)));
-        Canvas.SetTop(tip, Math.Clamp(anchor.Y > 112 ? anchor.Y - 103 : anchor.Y + 11, 6, Math.Max(6, port.ActualHeight - 100)));
+        Canvas.SetTop(tip, Math.Clamp(anchor.Y > height + 16 ? anchor.Y - height - 10 : anchor.Y + 10,
+            6, Math.Max(6, port.ActualHeight - height - 6)));
         overlay.Visibility = Visibility.Visible;
     }
 }
